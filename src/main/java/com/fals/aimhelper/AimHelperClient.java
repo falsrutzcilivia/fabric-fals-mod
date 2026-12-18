@@ -3,7 +3,6 @@ package com.fals.aimhelper;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
-import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.option.KeyBinding;
@@ -28,9 +27,9 @@ public class AimHelperClient implements ClientModInitializer {
     private static KeyBinding toggleKey;
     private static KeyBinding openConfigKey;
 
-    private static long lastFrameNanos = 0L;
-    private static float lastSetYaw = Float.NaN;
-    private static float lastSetPitch = Float.NaN;
+    private static volatile float lastSetYaw = Float.NaN;
+    private static volatile float lastSetPitch = Float.NaN;
+    private static volatile float currentTickProgress = 0.0f;
 
     @Override
     public void onInitializeClient() {
@@ -49,6 +48,11 @@ public class AimHelperClient implements ClientModInitializer {
                 GLFW.GLFW_KEY_RIGHT_SHIFT,
                 KeyBinding.Category.MISC
         ));
+
+        // Reset tick progress cleanly at each 20Hz tick boundary
+        ClientTickEvents.START_CLIENT_TICK.register(client -> {
+            currentTickProgress = 0.0f;
+        });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             AimConfig cfg = AimConfig.INSTANCE;
@@ -76,46 +80,90 @@ public class AimHelperClient implements ClientModInitializer {
             }
         });
 
-        HudRenderCallback.EVENT.register((drawContext, tickCounter) -> {
-            long now = System.nanoTime();
-            if (lastFrameNanos == 0L) {
-                lastFrameNanos = now;
-                return;
+        // Dedicated high-frequency rotation thread (20 Hz - 360 Hz independent of low FPS)
+        Thread aimThread = new Thread(() -> {
+            long lastStepNanos = System.nanoTime();
+
+            while (true) {
+                AimConfig cfg = AimConfig.INSTANCE;
+                int hz = MathHelper.clamp(cfg.refreshRate, 20, 360);
+                long intervalNanos = 1_000_000_000L / hz;
+
+                long now = System.nanoTime();
+                long elapsed = now - lastStepNanos;
+
+                if (elapsed < intervalNanos) {
+                    long sleepMillis = (intervalNanos - elapsed) / 1_000_000L;
+                    try {
+                        if (sleepMillis > 1) {
+                            Thread.sleep(sleepMillis - 1);
+                        } else {
+                            Thread.onSpinWait();
+                        }
+                    } catch (InterruptedException ignored) {
+                    }
+                    continue;
+                }
+
+                double deltaSeconds = elapsed / 1_000_000_000.0;
+                lastStepNanos = now;
+
+                if (deltaSeconds > 0.25) {
+                    resetLastAngles();
+                    continue;
+                }
+
+                // Advance sub-tick interpolation smoothly between 50ms client ticks
+                currentTickProgress = Math.min(1.0f, currentTickProgress + (float) (deltaSeconds * 20.0));
+
+                MinecraftClient client = MinecraftClient.getInstance();
+                if (client == null || client.player == null || client.world == null || client.currentScreen != null) {
+                    resetLastAngles();
+                    continue;
+                }
+
+                boolean active = (cfg.activationMode == AimConfig.ActivationMode.TOGGLE)
+                        ? cfg.enabled
+                        : toggleKey.isPressed();
+
+                if (!active) {
+                    resetLastAngles();
+                    continue;
+                }
+
+                boolean isElytraSpearActive = cfg.elytraSpear && isElytraSpearState(client.player);
+
+                if (!isElytraSpearActive && !shouldAim(client, cfg)) {
+                    resetLastAngles();
+                    continue;
+                }
+
+                try {
+                    processAim(client, cfg, deltaSeconds, currentTickProgress, isElytraSpearActive);
+                } catch (Exception ignored) {
+                    // Safely ignore transient entity list concurrent updates
+                }
             }
-
-            double deltaSeconds = (now - lastFrameNanos) / 1_000_000_000.0;
-            lastFrameNanos = now;
-
-            if (deltaSeconds <= 0.0 || deltaSeconds > 0.25) {
-                resetLastAngles();
-                return;
-            }
-
-            MinecraftClient client = MinecraftClient.getInstance();
-            AimConfig cfg = AimConfig.INSTANCE;
-
-            if (client.player == null || client.world == null || client.currentScreen != null) {
-                resetLastAngles();
-                return;
-            }
-
-            boolean active = (cfg.activationMode == AimConfig.ActivationMode.TOGGLE)
-                    ? cfg.enabled
-                    : toggleKey.isPressed();
-
-            if (!active || !shouldAim(client, cfg)) {
-                resetLastAngles();
-                return;
-            }
-
-            float tickDelta = tickCounter.getTickProgress(true);
-            processAim(client, cfg, deltaSeconds, tickDelta);
-        });
+        }, "AimHelper-RefreshThread");
+        aimThread.setDaemon(true);
+        aimThread.start();
     }
 
     private static void resetLastAngles() {
         lastSetYaw = Float.NaN;
         lastSetPitch = Float.NaN;
+    }
+
+    private static boolean isSpearItem(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        if (stack.isOf(Items.TRIDENT)) return true;
+        String path = Registries.ITEM.getId(stack.getItem()).getPath();
+        return path.contains("spear");
+    }
+
+    private static boolean isElytraSpearState(ClientPlayerEntity player) {
+        if (!player.isGliding()) return false;
+        return isSpearItem(player.getMainHandStack()) || isSpearItem(player.getOffHandStack());
     }
 
     private boolean shouldAim(MinecraftClient client, AimConfig cfg) {
@@ -162,11 +210,10 @@ public class AimHelperClient implements ClientModInitializer {
 
     private boolean isAllowedUseItem(ItemStack stack) {
         if (stack.isEmpty()) return false;
-        if (stack.isOf(Items.SHIELD) || stack.isOf(Items.TRIDENT)) {
+        if (stack.isOf(Items.SHIELD)) {
             return true;
         }
-        String itemPath = Registries.ITEM.getId(stack.getItem()).getPath();
-        return itemPath.contains("spear");
+        return isSpearItem(stack);
     }
 
     private boolean isValidTarget(Entity entity, ClientPlayerEntity player, AimConfig cfg) {
@@ -207,13 +254,18 @@ public class AimHelperClient implements ClientModInitializer {
         }
     }
 
-    private void processAim(MinecraftClient client, AimConfig cfg, double deltaSeconds, float tickDelta) {
-        if (cfg.fov == 0 || cfg.distance == 0.0) {
+    private void processAim(MinecraftClient client, AimConfig cfg, double deltaSeconds, float tickDelta, boolean isElytraSpearActive) {
+        double maxDist = isElytraSpearActive ? 16.0 : cfg.distance;
+        double minDist = 0.4;
+
+        if (cfg.fov == 0 || maxDist < minDist) {
             resetLastAngles();
             return;
         }
 
         ClientPlayerEntity player = client.player;
+        float currentYaw = player.getYaw();
+        float currentPitch = player.getPitch();
 
         Vec3d playerLerpedPos = player.getLerpedPos(tickDelta);
         Vec3d eyePos = new Vec3d(
@@ -222,8 +274,14 @@ public class AimHelperClient implements ClientModInitializer {
                 playerLerpedPos.z
         );
 
-        Vec3d lookVec = player.getRotationVec(tickDelta);
-        Vec3d rayEnd = eyePos.add(lookVec.multiply(cfg.distance));
+        // Compute look vector directly from live Yaw & Pitch so vertical (-90 to +90) always works accurately
+        float yawRad = (float) Math.toRadians(currentYaw);
+        float pitchRad = (float) Math.toRadians(currentPitch);
+        Vec3d lookVec = new Vec3d(
+                -Math.sin(yawRad) * Math.cos(pitchRad),
+                -Math.sin(pitchRad),
+                Math.cos(yawRad) * Math.cos(pitchRad)
+        ).normalize();
 
         double maxHalfAngle = cfg.fov / 2.0;
 
@@ -250,13 +308,15 @@ public class AimHelperClient implements ClientModInitializer {
                     targetLerpedPos.z + halfWidth
             );
 
+            // Closest point on the 3D hitbox to player's eyes
             double clampedX = MathHelper.clamp(eyePos.x, box.minX, box.maxX);
             double clampedY = MathHelper.clamp(eyePos.y, box.minY, box.maxY);
             double clampedZ = MathHelper.clamp(eyePos.z, box.minZ, box.maxZ);
             Vec3d closestPoint = new Vec3d(clampedX, clampedY, clampedZ);
 
             double dist = eyePos.distanceTo(closestPoint);
-            if (dist > cfg.distance) {
+            // Distance starts from 0.4 blocks away from player up to maxDist
+            if (dist < minDist || dist > maxDist) {
                 continue;
             }
 
@@ -276,32 +336,14 @@ public class AimHelperClient implements ClientModInitializer {
             return;
         }
 
-        Vec3d bestLerpedPos = bestTarget.getLerpedPos(tickDelta);
-        double bestHalfW = bestTarget.getWidth() / 2.0;
-        Box bestBox = new Box(
-                bestLerpedPos.x - bestHalfW,
-                bestLerpedPos.y,
-                bestLerpedPos.z - bestHalfW,
-                bestLerpedPos.x + bestHalfW,
-                bestLerpedPos.y + bestTarget.getHeight(),
-                bestLerpedPos.z + bestHalfW
-        );
-
-        if (bestBox.raycast(eyePos, rayEnd).isPresent()) {
-            resetLastAngles();
-            return;
-        }
-
-        float currentYaw = player.getYaw();
-        float currentPitch = player.getPitch();
-
+        // Measure manual mouse/touch movement since last refresh step
         float userYawMove = Float.isNaN(lastSetYaw) ? 0.0f : Math.abs(MathHelper.wrapDegrees(currentYaw - lastSetYaw));
         float userPitchMove = Float.isNaN(lastSetPitch) ? 0.0f : Math.abs(currentPitch - lastSetPitch);
         float userInputMagnitude = (float) Math.hypot(userYawMove, userPitchMove);
 
         float resistanceFactor = 1.0f;
-        if (cfg.mouseResistance < 100 && userInputMagnitude > 0.05f) {
-            float userActivity = MathHelper.clamp(userInputMagnitude / 2.5f, 0.0f, 1.0f);
+        if (cfg.mouseResistance < 100 && userInputMagnitude > 0.02f) {
+            float userActivity = MathHelper.clamp(userInputMagnitude / 1.5f, 0.0f, 1.0f);
             float resistRatio = cfg.mouseResistance / 100.0f;
             resistanceFactor = MathHelper.lerp(userActivity, 1.0f, resistRatio);
         }
@@ -312,6 +354,7 @@ public class AimHelperClient implements ClientModInitializer {
             return;
         }
 
+        // Continuous tracking toward closest point on hitbox (no free-camera unlock)
         double diffX = bestPoint.x - eyePos.x;
         double diffY = bestPoint.y - eyePos.y;
         double diffZ = bestPoint.z - eyePos.z;
@@ -323,11 +366,11 @@ public class AimHelperClient implements ClientModInitializer {
         float deltaYaw = MathHelper.wrapDegrees(targetYaw - currentYaw);
         float deltaPitch = MathHelper.clamp(targetPitch, -90.0F, 90.0F) - currentPitch;
 
-        float maxStepThisFrame = (float) (cfg.speed * deltaSeconds * resistanceFactor);
+        float maxStep = (float) (cfg.speed * deltaSeconds * resistanceFactor);
         float totalAngleDiff = (float) Math.hypot(deltaYaw, deltaPitch);
 
-        if (totalAngleDiff > 0.001f) {
-            float scale = Math.min(1.0f, maxStepThisFrame / totalAngleDiff);
+        if (totalAngleDiff > 0.0005f) {
+            float scale = Math.min(1.0f, maxStep / totalAngleDiff);
             float nextYaw = currentYaw + deltaYaw * scale;
             float nextPitch = MathHelper.clamp(currentPitch + deltaPitch * scale, -90.0F, 90.0F);
 
