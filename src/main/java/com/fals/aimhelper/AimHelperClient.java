@@ -31,14 +31,14 @@ public class AimHelperClient implements ClientModInitializer {
                 "key.aimhelper.toggle",
                 InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_R,
-                "category.aimhelper"
+                KeyBinding.Category.MISC
         ));
 
         openConfigKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.aimhelper.config",
                 InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_RIGHT_SHIFT,
-                "category.aimhelper"
+                KeyBinding.Category.MISC
         ));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
