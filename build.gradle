@@ -11,8 +11,14 @@ base {
 }
 
 repositories {
-    maven { url "https://shedaniel.me" }
-    maven { url "https://terraformersmc.com" }
+    maven {
+        name = "Shedaniel"
+        url = uri("https://shedaniel.me")
+    }
+    maven {
+        name = "Terraformers"
+        url = uri("https://terraformersmc.com")
+    }
 }
 
 dependencies {
