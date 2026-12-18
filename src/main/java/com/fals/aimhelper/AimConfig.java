@@ -19,11 +19,13 @@ public class AimConfig {
     public ActivationMode activationMode = ActivationMode.TOGGLE;
     public int fov = 90;                      // 0 - 360°
     public int speed = 480;                   // 20 - 3600°/s
-    public double distance = 4.5;             // 0.0 - 36.0 blocks
+    public int refreshRate = 120;             // 20 - 360 Hz
+    public double distance = 4.5;             // 0.0 - 36.0 blocks (starts from 0.4 blocks)
     public int mouseResistance = 30;          // 0 - 100%
     public PrimaryMode mode = PrimaryMode.ALL;
     public SecondaryMode modeSecondary = SecondaryMode.ALWAYS;
     public boolean stopWhenUse = true;
+    public boolean elytraSpear = true;        // Elytra + Spear: aims within 16 blocks
 
     // Sorts (True = Will NOT aim / Ignore, False = Will aim)
     public boolean ignoreCreativeSpectator = true;
