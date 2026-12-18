@@ -10,25 +10,11 @@ base {
     archivesName = project.archives_base_name
 }
 
-repositories {
-    maven {
-        name = "Modrinth"
-        url = uri("https://" + "api." + "https://modrinth.com")
-        content {
-            includeGroup "maven.modrinth"
-        }
-    }
-}
-
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-
-    // Verified 1.21.11 Fabric versions on Modrinth Maven
-    modImplementation "maven.modrinth:modmenu:17.0.0"
-    modImplementation "maven.modrinth:cloth-config:21.11.153+fabric"
 }
 
 processResources {
