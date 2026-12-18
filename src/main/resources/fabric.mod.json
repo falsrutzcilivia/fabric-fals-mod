@@ -3,22 +3,18 @@
   "id": "aimhelper",
   "version": "${version}",
   "name": "AimHelper",
-  "description": "Lightweight crosshair-priority Aim Assist with free-hitbox camera, Mod Menu config, and hotkeys.",
+  "description": "Lightweight crosshair-priority Aim Assist with free-hitbox camera and native config screen.",
   "authors": ["Fals__"],
   "environment": "client",
   "entrypoints": {
     "client": [
       "com.fals.aimhelper.AimHelperClient"
-    ],
-    "modmenu": [
-      "com.fals.aimhelper.ModMenuIntegration"
     ]
   },
   "depends": {
     "fabricloader": ">=0.16.0",
     "minecraft": "1.21.11",
     "java": ">=21",
-    "fabric-api": "*",
-    "cloth-config": "*"
+    "fabric-api": "*"
   }
 }
