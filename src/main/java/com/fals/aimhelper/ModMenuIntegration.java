@@ -8,53 +8,61 @@ import net.minecraft.text.Text;
 public class ModMenuIntegration {
 
     public static Screen createConfigScreen(Screen parent) {
-        return new AimConfigScreen(parent, false);
+        return new AimConfigScreen(parent, 0);
     }
 
     private static class AimConfigScreen extends Screen {
         private final Screen parent;
-        private final boolean showSortsPage;
+        private final int page; // 0 = General 1, 1 = General 2, 2 = Sorts
 
-        protected AimConfigScreen(Screen parent, boolean showSortsPage) {
+        protected AimConfigScreen(Screen parent, int page) {
             super(Text.literal("AimHelper Settings"));
             this.parent = parent;
-            this.showSortsPage = showSortsPage;
+            this.page = page;
         }
 
         @Override
         protected void init() {
             AimConfig cfg = AimConfig.INSTANCE;
-            int centerX = this.width / 2 - 100;
+            int centerX = this.width / 2 - 105;
             int y = 12;
-            int step = 22;
+            int step = 23;
 
-            // Top Tab Switcher: [ General ] | [ Sorts ]
+            // Top 3-Tab Switcher: [ General 1 ] | [ General 2 ] | [ Sorts ]
             this.addDrawableChild(ButtonWidget.builder(
-                    Text.literal(showSortsPage ? "General" : "§a[ General ]"),
+                    Text.literal(page == 0 ? "§a[ Aim ]" : "Aim"),
                     btn -> {
-                        if (this.client != null && showSortsPage) {
-                            this.client.setScreen(new AimConfigScreen(this.parent, false));
+                        if (this.client != null && page != 0) {
+                            this.client.setScreen(new AimConfigScreen(this.parent, 0));
                         }
-                    }).dimensions(centerX, y, 98, 20).build());
+                    }).dimensions(centerX, y, 68, 20).build());
 
             this.addDrawableChild(ButtonWidget.builder(
-                    Text.literal(showSortsPage ? "§a[ Sorts ]" : "Sorts"),
+                    Text.literal(page == 1 ? "§a[ Modes ]" : "Modes"),
                     btn -> {
-                        if (this.client != null && !showSortsPage) {
-                            this.client.setScreen(new AimConfigScreen(this.parent, true));
+                        if (this.client != null && page != 1) {
+                            this.client.setScreen(new AimConfigScreen(this.parent, 1));
                         }
-                    }).dimensions(centerX + 102, y, 98, 20).build());
+                    }).dimensions(centerX + 71, y, 68, 20).build());
+
+            this.addDrawableChild(ButtonWidget.builder(
+                    Text.literal(page == 2 ? "§a[ Sorts ]" : "Sorts"),
+                    btn -> {
+                        if (this.client != null && page != 2) {
+                            this.client.setScreen(new AimConfigScreen(this.parent, 2));
+                        }
+                    }).dimensions(centerX + 142, y, 68, 20).build());
 
             y += step + 4;
 
-            if (!showSortsPage) {
-                // === PAGE 1: GENERAL ===
+            if (page == 0) {
+                // === PAGE 0: AIM & REFRESH ===
                 this.addDrawableChild(ButtonWidget.builder(
                         Text.literal("Aim Assist: " + (cfg.enabled ? "ON" : "OFF")),
                         btn -> {
                             cfg.enabled = !cfg.enabled;
                             btn.setMessage(Text.literal("Aim Assist: " + (cfg.enabled ? "ON" : "OFF")));
-                        }).dimensions(centerX, y, 200, 20).build());
+                        }).dimensions(centerX, y, 210, 20).build());
                 y += step;
 
                 this.addDrawableChild(ButtonWidget.builder(
@@ -64,10 +72,10 @@ public class ModMenuIntegration {
                                     ? AimConfig.ActivationMode.HOLD
                                     : AimConfig.ActivationMode.TOGGLE;
                             btn.setMessage(Text.literal("Key Mode: " + (cfg.activationMode == AimConfig.ActivationMode.TOGGLE ? "Toggle" : "Hold")));
-                        }).dimensions(centerX, y, 200, 20).build());
+                        }).dimensions(centerX, y, 210, 20).build());
                 y += step;
 
-                this.addDrawableChild(new SliderWidget(centerX, y, 200, 20,
+                this.addDrawableChild(new SliderWidget(centerX, y, 210, 20,
                         Text.literal("FOV: " + cfg.fov + "°"), cfg.fov / 360.0) {
                     @Override
                     protected void updateMessage() {
@@ -81,7 +89,7 @@ public class ModMenuIntegration {
                 });
                 y += step;
 
-                this.addDrawableChild(new SliderWidget(centerX, y, 200, 20,
+                this.addDrawableChild(new SliderWidget(centerX, y, 210, 20,
                         Text.literal("Speed: " + cfg.speed + "°/s"), (cfg.speed - 20) / 3580.0) {
                     @Override
                     protected void updateMessage() {
@@ -95,11 +103,25 @@ public class ModMenuIntegration {
                 });
                 y += step;
 
-                this.addDrawableChild(new SliderWidget(centerX, y, 200, 20,
-                        Text.literal(String.format("Distance: %.1f blocks", cfg.distance)), cfg.distance / 36.0) {
+                this.addDrawableChild(new SliderWidget(centerX, y, 210, 20,
+                        Text.literal("Refresh Rate: " + cfg.refreshRate + " Hz"), (cfg.refreshRate - 20) / 340.0) {
                     @Override
                     protected void updateMessage() {
-                        setMessage(Text.literal(String.format("Distance: %.1f blocks", cfg.distance)));
+                        setMessage(Text.literal("Refresh Rate: " + cfg.refreshRate + " Hz"));
+                    }
+
+                    @Override
+                    protected void applyValue() {
+                        cfg.refreshRate = 20 + (int) Math.round(this.value * 340.0);
+                    }
+                });
+                y += step;
+
+                this.addDrawableChild(new SliderWidget(centerX, y, 210, 20,
+                        Text.literal(String.format("Distance: 0.4 - %.1f blocks", cfg.distance)), cfg.distance / 36.0) {
+                    @Override
+                    protected void updateMessage() {
+                        setMessage(Text.literal(String.format("Distance: 0.4 - %.1f blocks", cfg.distance)));
                     }
 
                     @Override
@@ -109,7 +131,7 @@ public class ModMenuIntegration {
                 });
                 y += step;
 
-                this.addDrawableChild(new SliderWidget(centerX, y, 200, 20,
+                this.addDrawableChild(new SliderWidget(centerX, y, 210, 20,
                         Text.literal("Mouse Resistance: " + cfg.mouseResistance + "%"), cfg.mouseResistance / 100.0) {
                     @Override
                     protected void updateMessage() {
@@ -121,8 +143,10 @@ public class ModMenuIntegration {
                         cfg.mouseResistance = (int) Math.round(this.value * 100.0);
                     }
                 });
-                y += step;
+                y += step + 4;
 
+            } else if (page == 1) {
+                // === PAGE 1: MODES & ELYTRA SPEAR ===
                 this.addDrawableChild(ButtonWidget.builder(
                         Text.literal("Mode: " + (cfg.mode == AimConfig.PrimaryMode.ALL ? "All" : "WS")),
                         btn -> {
@@ -130,7 +154,7 @@ public class ModMenuIntegration {
                                     ? AimConfig.PrimaryMode.WS
                                     : AimConfig.PrimaryMode.ALL;
                             btn.setMessage(Text.literal("Mode: " + (cfg.mode == AimConfig.PrimaryMode.ALL ? "All" : "WS")));
-                        }).dimensions(centerX, y, 200, 20).build());
+                        }).dimensions(centerX, y, 210, 20).build());
                 y += step;
 
                 this.addDrawableChild(ButtonWidget.builder(
@@ -140,7 +164,7 @@ public class ModMenuIntegration {
                                     ? AimConfig.SecondaryMode.ALWAYS
                                     : AimConfig.SecondaryMode.ONLY_WHEN_MOVE;
                             btn.setMessage(Text.literal("Move Mode: " + (cfg.modeSecondary == AimConfig.SecondaryMode.ONLY_WHEN_MOVE ? "Only When Move" : "Always")));
-                        }).dimensions(centerX, y, 200, 20).build());
+                        }).dimensions(centerX, y, 210, 20).build());
                 y += step;
 
                 this.addDrawableChild(ButtonWidget.builder(
@@ -148,7 +172,15 @@ public class ModMenuIntegration {
                         btn -> {
                             cfg.stopWhenUse = !cfg.stopWhenUse;
                             btn.setMessage(Text.literal("Stop When Use: " + (cfg.stopWhenUse ? "True" : "False")));
-                        }).dimensions(centerX, y, 200, 20).build());
+                        }).dimensions(centerX, y, 210, 20).build());
+                y += step;
+
+                this.addDrawableChild(ButtonWidget.builder(
+                        Text.literal("Elytra Spear (16m): " + (cfg.elytraSpear ? "True" : "False")),
+                        btn -> {
+                            cfg.elytraSpear = !cfg.elytraSpear;
+                            btn.setMessage(Text.literal("Elytra Spear (16m): " + (cfg.elytraSpear ? "True" : "False")));
+                        }).dimensions(centerX, y, 210, 20).build());
                 y += step + 4;
 
             } else {
@@ -158,7 +190,7 @@ public class ModMenuIntegration {
                         btn -> {
                             cfg.ignoreCreativeSpectator = !cfg.ignoreCreativeSpectator;
                             btn.setMessage(Text.literal("Creative/Spectator: " + (cfg.ignoreCreativeSpectator ? "True" : "False")));
-                        }).dimensions(centerX, y, 200, 20).build());
+                        }).dimensions(centerX, y, 210, 20).build());
                 y += step;
 
                 this.addDrawableChild(ButtonWidget.builder(
@@ -166,7 +198,7 @@ public class ModMenuIntegration {
                         btn -> {
                             cfg.ignoreSleeping = !cfg.ignoreSleeping;
                             btn.setMessage(Text.literal("Sleeping: " + (cfg.ignoreSleeping ? "True" : "False")));
-                        }).dimensions(centerX, y, 200, 20).build());
+                        }).dimensions(centerX, y, 210, 20).build());
                 y += step;
 
                 this.addDrawableChild(ButtonWidget.builder(
@@ -174,7 +206,7 @@ public class ModMenuIntegration {
                         btn -> {
                             cfg.ignoreNonAI = !cfg.ignoreNonAI;
                             btn.setMessage(Text.literal("Non-AI: " + (cfg.ignoreNonAI ? "True" : "False")));
-                        }).dimensions(centerX, y, 200, 20).build());
+                        }).dimensions(centerX, y, 210, 20).build());
                 y += step;
 
                 this.addDrawableChild(ButtonWidget.builder(
@@ -182,7 +214,7 @@ public class ModMenuIntegration {
                         btn -> {
                             cfg.ignoreMobs = !cfg.ignoreMobs;
                             btn.setMessage(Text.literal("Mobs: " + (cfg.ignoreMobs ? "True" : "False")));
-                        }).dimensions(centerX, y, 200, 20).build());
+                        }).dimensions(centerX, y, 210, 20).build());
                 y += step;
 
                 this.addDrawableChild(ButtonWidget.builder(
@@ -190,7 +222,7 @@ public class ModMenuIntegration {
                         btn -> {
                             cfg.ignoreHostiles = !cfg.ignoreHostiles;
                             btn.setMessage(Text.literal("Hostiles: " + (cfg.ignoreHostiles ? "True" : "False")));
-                        }).dimensions(centerX, y, 200, 20).build());
+                        }).dimensions(centerX, y, 210, 20).build());
                 y += step + 6;
             }
 
@@ -202,7 +234,7 @@ public class ModMenuIntegration {
                         if (this.client != null) {
                             this.client.setScreen(this.parent);
                         }
-                    }).dimensions(centerX, y, 200, 20).build());
+                    }).dimensions(centerX, y, 210, 20).build());
         }
 
         @Override
