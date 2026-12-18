@@ -20,7 +20,8 @@ public class AimConfig {
     public int fov = 90;                      // 0 - 360°
     public int speed = 480;                   // 20 - 3600°/s
     public int refreshRate = 120;             // 20 - 360 Hz
-    public double distance = 4.5;             // 0.0 - 36.0 blocks (starts from 0.4 blocks)
+    public double minDistance = 0.0;          // 0.0 (OFF) - 1.0 blocks
+    public double distance = 4.5;             // 0.0 - 36.0 blocks
     public int mouseResistance = 30;          // 0 - 100%
     public PrimaryMode mode = PrimaryMode.ALL;
     public SecondaryMode modeSecondary = SecondaryMode.ALWAYS;
@@ -41,7 +42,7 @@ public class AimConfig {
 
     public enum PrimaryMode {
         ALL,
-        WS
+        AD
     }
 
     public enum SecondaryMode {
@@ -54,6 +55,9 @@ public class AimConfig {
             try (FileReader reader = new FileReader(CONFIG_FILE)) {
                 AimConfig loaded = GSON.fromJson(reader, AimConfig.class);
                 if (loaded != null) {
+                    if (loaded.mode == null) loaded.mode = PrimaryMode.ALL;
+                    if (loaded.modeSecondary == null) loaded.modeSecondary = SecondaryMode.ALWAYS;
+                    if (loaded.activationMode == null) loaded.activationMode = ActivationMode.TOGGLE;
                     INSTANCE = loaded;
                 }
             } catch (Exception e) {
