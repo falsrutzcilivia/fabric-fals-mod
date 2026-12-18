@@ -13,7 +13,7 @@ base {
 repositories {
     maven {
         name = "Modrinth"
-        url = "https://modrinth.com"
+        url = uri("https://" + "api." + "https://modrinth.com")
         content {
             includeGroup "maven.modrinth"
         }
@@ -26,8 +26,8 @@ dependencies {
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 
-    // Tải trực tiếp từ kho chính thức Modrinth
-    modImplementation "maven.modrinth:modmenu:17.1.0-beta.2"
+    // Verified 1.21.11 Fabric versions on Modrinth Maven
+    modImplementation "maven.modrinth:modmenu:17.0.0"
     modImplementation "maven.modrinth:cloth-config:21.11.153+fabric"
 }
 
