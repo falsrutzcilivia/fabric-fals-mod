@@ -49,7 +49,6 @@ public class AimHelperClient implements ClientModInitializer {
                 KeyBinding.Category.MISC
         ));
 
-        // Reset tick progress cleanly at each 20Hz tick boundary
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
             currentTickProgress = 0.0f;
         });
@@ -80,13 +79,12 @@ public class AimHelperClient implements ClientModInitializer {
             }
         });
 
-        // Dedicated high-frequency rotation thread (20 Hz - 360 Hz independent of low FPS)
         Thread aimThread = new Thread(() -> {
             long lastStepNanos = System.nanoTime();
 
             while (true) {
                 AimConfig cfg = AimConfig.INSTANCE;
-                int hz = MathHelper.clamp(cfg.refreshRate, 20, 360);
+                int hz = MathHelper.clamp(cfg.refreshRate, 20, 3600);
                 long intervalNanos = 1_000_000_000L / hz;
 
                 long now = System.nanoTime();
@@ -113,7 +111,6 @@ public class AimHelperClient implements ClientModInitializer {
                     continue;
                 }
 
-                // Advance sub-tick interpolation smoothly between 50ms client ticks
                 currentTickProgress = Math.min(1.0f, currentTickProgress + (float) (deltaSeconds * 20.0));
 
                 MinecraftClient client = MinecraftClient.getInstance();
@@ -141,7 +138,6 @@ public class AimHelperClient implements ClientModInitializer {
                 try {
                     processAim(client, cfg, deltaSeconds, currentTickProgress, isElytraSpearActive);
                 } catch (Exception ignored) {
-                    // Safely ignore transient entity list concurrent updates
                 }
             }
         }, "AimHelper-RefreshThread");
@@ -169,10 +165,10 @@ public class AimHelperClient implements ClientModInitializer {
     private boolean shouldAim(MinecraftClient client, AimConfig cfg) {
         ClientPlayerEntity player = client.player;
 
-        if (cfg.mode == AimConfig.PrimaryMode.WS) {
-            boolean forward = client.options.forwardKey.isPressed();
-            boolean back = client.options.backKey.isPressed();
-            if (!forward && !back) {
+        if (cfg.mode == AimConfig.PrimaryMode.AD) {
+            boolean left = client.options.leftKey.isPressed();
+            boolean right = client.options.rightKey.isPressed();
+            if (!left && !right) {
                 return false;
             }
         }
@@ -256,9 +252,9 @@ public class AimHelperClient implements ClientModInitializer {
 
     private void processAim(MinecraftClient client, AimConfig cfg, double deltaSeconds, float tickDelta, boolean isElytraSpearActive) {
         double maxDist = isElytraSpearActive ? 16.0 : cfg.distance;
-        double minDist = 0.4;
+        double minDist = isElytraSpearActive ? 0.0 : cfg.minDistance;
 
-        if (cfg.fov == 0 || maxDist < minDist) {
+        if (cfg.fov == 0 || maxDist <= 0.0 || maxDist < minDist) {
             resetLastAngles();
             return;
         }
@@ -274,7 +270,6 @@ public class AimHelperClient implements ClientModInitializer {
                 playerLerpedPos.z
         );
 
-        // Compute look vector directly from live Yaw & Pitch so vertical (-90 to +90) always works accurately
         float yawRad = (float) Math.toRadians(currentYaw);
         float pitchRad = (float) Math.toRadians(currentPitch);
         Vec3d lookVec = new Vec3d(
@@ -308,14 +303,12 @@ public class AimHelperClient implements ClientModInitializer {
                     targetLerpedPos.z + halfWidth
             );
 
-            // Closest point on the 3D hitbox to player's eyes
             double clampedX = MathHelper.clamp(eyePos.x, box.minX, box.maxX);
             double clampedY = MathHelper.clamp(eyePos.y, box.minY, box.maxY);
             double clampedZ = MathHelper.clamp(eyePos.z, box.minZ, box.maxZ);
             Vec3d closestPoint = new Vec3d(clampedX, clampedY, clampedZ);
 
             double dist = eyePos.distanceTo(closestPoint);
-            // Distance starts from 0.4 blocks away from player up to maxDist
             if (dist < minDist || dist > maxDist) {
                 continue;
             }
@@ -336,7 +329,6 @@ public class AimHelperClient implements ClientModInitializer {
             return;
         }
 
-        // Measure manual mouse/touch movement since last refresh step
         float userYawMove = Float.isNaN(lastSetYaw) ? 0.0f : Math.abs(MathHelper.wrapDegrees(currentYaw - lastSetYaw));
         float userPitchMove = Float.isNaN(lastSetPitch) ? 0.0f : Math.abs(currentPitch - lastSetPitch);
         float userInputMagnitude = (float) Math.hypot(userYawMove, userPitchMove);
@@ -354,7 +346,6 @@ public class AimHelperClient implements ClientModInitializer {
             return;
         }
 
-        // Continuous tracking toward closest point on hitbox (no free-camera unlock)
         double diffX = bestPoint.x - eyePos.x;
         double diffY = bestPoint.y - eyePos.y;
         double diffZ = bestPoint.z - eyePos.z;
