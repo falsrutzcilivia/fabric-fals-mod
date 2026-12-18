@@ -13,7 +13,7 @@ public class ModMenuIntegration {
 
     private static class AimConfigScreen extends Screen {
         private final Screen parent;
-        private final int page; // 0 = General 1, 1 = General 2, 2 = Sorts
+        private final int page; // 0 = Aim, 1 = Modes, 2 = Sorts
 
         protected AimConfigScreen(Screen parent, int page) {
             super(Text.literal("AimHelper Settings"));
@@ -25,10 +25,10 @@ public class ModMenuIntegration {
         protected void init() {
             AimConfig cfg = AimConfig.INSTANCE;
             int centerX = this.width / 2 - 105;
-            int y = 12;
-            int step = 23;
+            int y = 10;
+            int step = 22;
 
-            // Top 3-Tab Switcher: [ General 1 ] | [ General 2 ] | [ Sorts ]
+            // Top 3-Tab Switcher: [ Aim ] | [ Modes ] | [ Sorts ]
             this.addDrawableChild(ButtonWidget.builder(
                     Text.literal(page == 0 ? "§a[ Aim ]" : "Aim"),
                     btn -> {
@@ -53,7 +53,7 @@ public class ModMenuIntegration {
                         }
                     }).dimensions(centerX + 142, y, 68, 20).build());
 
-            y += step + 4;
+            y += step + 3;
 
             if (page == 0) {
                 // === PAGE 0: AIM & REFRESH ===
@@ -104,7 +104,7 @@ public class ModMenuIntegration {
                 y += step;
 
                 this.addDrawableChild(new SliderWidget(centerX, y, 210, 20,
-                        Text.literal("Refresh Rate: " + cfg.refreshRate + " Hz"), (cfg.refreshRate - 20) / 340.0) {
+                        Text.literal("Refresh Rate: " + cfg.refreshRate + " Hz"), (cfg.refreshRate - 20) / 3580.0) {
                     @Override
                     protected void updateMessage() {
                         setMessage(Text.literal("Refresh Rate: " + cfg.refreshRate + " Hz"));
@@ -112,16 +112,31 @@ public class ModMenuIntegration {
 
                     @Override
                     protected void applyValue() {
-                        cfg.refreshRate = 20 + (int) Math.round(this.value * 340.0);
+                        cfg.refreshRate = 20 + (int) Math.round(this.value * 3580.0);
                     }
                 });
                 y += step;
 
                 this.addDrawableChild(new SliderWidget(centerX, y, 210, 20,
-                        Text.literal(String.format("Distance: 0.4 - %.1f blocks", cfg.distance)), cfg.distance / 36.0) {
+                        Text.literal(cfg.minDistance <= 0.001 ? "Min Distance: OFF" : String.format("Min Distance: %.2f blocks", cfg.minDistance)),
+                        cfg.minDistance / 1.0) {
                     @Override
                     protected void updateMessage() {
-                        setMessage(Text.literal(String.format("Distance: 0.4 - %.1f blocks", cfg.distance)));
+                        setMessage(Text.literal(cfg.minDistance <= 0.001 ? "Min Distance: OFF" : String.format("Min Distance: %.2f blocks", cfg.minDistance)));
+                    }
+
+                    @Override
+                    protected void applyValue() {
+                        cfg.minDistance = Math.round(this.value * 20.0) / 20.0;
+                    }
+                });
+                y += step;
+
+                this.addDrawableChild(new SliderWidget(centerX, y, 210, 20,
+                        Text.literal(String.format("Max Distance: %.1f blocks", cfg.distance)), cfg.distance / 36.0) {
+                    @Override
+                    protected void updateMessage() {
+                        setMessage(Text.literal(String.format("Max Distance: %.1f blocks", cfg.distance)));
                     }
 
                     @Override
@@ -143,17 +158,17 @@ public class ModMenuIntegration {
                         cfg.mouseResistance = (int) Math.round(this.value * 100.0);
                     }
                 });
-                y += step + 4;
+                y += step + 3;
 
             } else if (page == 1) {
                 // === PAGE 1: MODES & ELYTRA SPEAR ===
                 this.addDrawableChild(ButtonWidget.builder(
-                        Text.literal("Mode: " + (cfg.mode == AimConfig.PrimaryMode.ALL ? "All" : "WS")),
+                        Text.literal("Mode: " + (cfg.mode == AimConfig.PrimaryMode.ALL ? "All" : "AD")),
                         btn -> {
                             cfg.mode = (cfg.mode == AimConfig.PrimaryMode.ALL)
-                                    ? AimConfig.PrimaryMode.WS
+                                    ? AimConfig.PrimaryMode.AD
                                     : AimConfig.PrimaryMode.ALL;
-                            btn.setMessage(Text.literal("Mode: " + (cfg.mode == AimConfig.PrimaryMode.ALL ? "All" : "WS")));
+                            btn.setMessage(Text.literal("Mode: " + (cfg.mode == AimConfig.PrimaryMode.ALL ? "All" : "AD")));
                         }).dimensions(centerX, y, 210, 20).build());
                 y += step;
 
