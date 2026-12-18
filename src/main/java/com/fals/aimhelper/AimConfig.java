@@ -14,13 +14,28 @@ public class AimConfig {
 
     public static AimConfig INSTANCE = new AimConfig();
 
+    // General Settings
     public boolean enabled = true;
-    public int fov = 60;                  // 0 - 360°
-    public int speed = 360;               // 20 - 3600°/s
-    public double distance = 4.5;         // 0.0 - 36.0 blocks
+    public ActivationMode activationMode = ActivationMode.TOGGLE;
+    public int fov = 90;                      // 0 - 360°
+    public int speed = 480;                   // 20 - 3600°/s
+    public double distance = 4.5;             // 0.0 - 36.0 blocks
+    public int mouseResistance = 30;          // 0 - 100%
     public PrimaryMode mode = PrimaryMode.ALL;
     public SecondaryMode modeSecondary = SecondaryMode.ALWAYS;
     public boolean stopWhenUse = true;
+
+    // Sorts (True = Will NOT aim / Ignore, False = Will aim)
+    public boolean ignoreCreativeSpectator = true;
+    public boolean ignoreSleeping = true;
+    public boolean ignoreNonAI = true;
+    public boolean ignoreMobs = false;
+    public boolean ignoreHostiles = false;
+
+    public enum ActivationMode {
+        TOGGLE,
+        HOLD
+    }
 
     public enum PrimaryMode {
         ALL,
@@ -55,4 +70,3 @@ public class AimConfig {
         }
     }
 }
-
