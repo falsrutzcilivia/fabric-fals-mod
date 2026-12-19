@@ -22,14 +22,27 @@ import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.UUID;
+
 public class AimHelperClient implements ClientModInitializer {
 
     private static KeyBinding toggleKey;
     private static KeyBinding openConfigKey;
+    private static KeyBinding toggleMaceBlockKey;
 
     private static volatile float lastSetYaw = Float.NaN;
     private static volatile float lastSetPitch = Float.NaN;
     private static volatile float currentTickProgress = 0.0f;
+
+    // Mace Shield tracking state
+    private static final Map<UUID, Double> playerPeakY = new HashMap<>();
+    private static final Map<UUID, Double> playerLastY = new HashMap<>();
+    private static volatile PlayerEntity activeMaceThreat = null;
+    private static boolean isAutoBlockingMace = false;
+    private static int previousHotbarSlot = -1;
 
     @Override
     public void onInitializeClient() {
@@ -49,6 +62,13 @@ public class AimHelperClient implements ClientModInitializer {
                 KeyBinding.Category.MISC
         ));
 
+        toggleMaceBlockKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.aimhelper.maceblock",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_G,
+                KeyBinding.Category.MISC
+        ));
+
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
             currentTickProgress = 0.0f;
         });
@@ -62,7 +82,7 @@ public class AimHelperClient implements ClientModInitializer {
                     AimConfig.save();
                     if (client.player != null) {
                         client.player.sendMessage(
-                                Text.literal("§7[AimHelper] " + (cfg.enabled ? "§aON" : "§cOFF")),
+                                Text.literal("§7[Aim Assist] " + (cfg.enabled ? "§aON" : "§cOFF")),
                                 true
                         );
                     }
@@ -72,11 +92,24 @@ public class AimHelperClient implements ClientModInitializer {
                 }
             }
 
+            while (toggleMaceBlockKey.wasPressed()) {
+                cfg.autoMaceBlock = !cfg.autoMaceBlock;
+                AimConfig.save();
+                if (client.player != null) {
+                    client.player.sendMessage(
+                            Text.literal("§7[Mace Shield] " + (cfg.autoMaceBlock ? "§aON" : "§cOFF")),
+                            true
+                    );
+                }
+            }
+
             while (openConfigKey.wasPressed()) {
                 if (client.currentScreen == null) {
                     client.setScreen(ModMenuIntegration.createConfigScreen(null));
                 }
             }
+
+            updateMaceShieldTick(client, cfg);
         });
 
         Thread aimThread = new Thread(() -> {
@@ -119,6 +152,15 @@ public class AimHelperClient implements ClientModInitializer {
                     continue;
                 }
 
+                PlayerEntity maceThreat = activeMaceThreat;
+                if (cfg.autoMaceBlock && isAutoBlockingMace && maceThreat != null && maceThreat.isAlive()) {
+                    try {
+                        aimAtMaceThreat(client.player, maceThreat, deltaSeconds, currentTickProgress);
+                    } catch (Exception ignored) {
+                    }
+                    continue;
+                }
+
                 boolean active = (cfg.activationMode == AimConfig.ActivationMode.TOGGLE)
                         ? cfg.enabled
                         : toggleKey.isPressed();
@@ -143,6 +185,196 @@ public class AimHelperClient implements ClientModInitializer {
         }, "AimHelper-RefreshThread");
         aimThread.setDaemon(true);
         aimThread.start();
+    }
+
+    private static void updateMaceShieldTick(MinecraftClient client, AimConfig cfg) {
+        if (client.player == null || client.world == null || !cfg.autoMaceBlock) {
+            releaseMaceShield(client, cfg);
+            activeMaceThreat = null;
+            if (client.world == null) {
+                playerPeakY.clear();
+                playerLastY.clear();
+            }
+            return;
+        }
+
+        ClientPlayerEntity self = client.player;
+        PlayerEntity foundThreat = null;
+        double closestThreatDist = Double.MAX_VALUE;
+
+        for (PlayerEntity other : client.world.getPlayers()) {
+            if (other == self || !other.isAlive() || other.isCreative() || other.isSpectator()) {
+                continue;
+            }
+
+            UUID id = other.getUuid();
+            double currY = other.getY();
+            double prevY = playerLastY.getOrDefault(id, currY);
+            double peakY = playerPeakY.getOrDefault(id, currY);
+
+            double dy = currY - prevY;
+            if (other.isOnGround() || other.isGliding() || other.isTouchingWater() || other.isInLava() || dy > 0.01) {
+                peakY = currY;
+            } else if (currY > peakY) {
+                peakY = currY;
+            }
+
+            playerPeakY.put(id, peakY);
+            playerLastY.put(id, currY);
+
+            double estimatedFallDistance = peakY - currY;
+
+            if (!other.getMainHandStack().isOf(Items.MACE)) continue;
+            if (estimatedFallDistance <= 1.5) continue;
+
+            double heightAbove = currY - self.getY();
+            if (heightAbove < 1.2) continue;
+
+            double horizDist = Math.hypot(other.getX() - self.getX(), other.getZ() - self.getZ());
+            double totalDist = self.distanceTo(other);
+
+            if (totalDist > cfg.maceDetectRange || horizDist > 5.5) continue;
+
+            double fallSpeedPerTick = Math.max(0.35, -dy);
+            double ticksToImpact = heightAbove / fallSpeedPerTick;
+
+            if (ticksToImpact <= cfg.maceImpactTicks && totalDist < closestThreatDist) {
+                closestThreatDist = totalDist;
+                foundThreat = other;
+            }
+        }
+
+        Iterator<UUID> it = playerPeakY.keySet().iterator();
+        while (it.hasNext()) {
+            UUID id = it.next();
+            if (client.world.getPlayerByUuid(id) == null) {
+                it.remove();
+                playerLastY.remove(id);
+            }
+        }
+
+        // Only raise shield if we CANNOT dodge (trapped in slow motion OR stuck in mid-air)
+        if (foundThreat != null && !isUnableToDodge(self)) {
+            foundThreat = null;
+        }
+
+        activeMaceThreat = foundThreat;
+
+        if (foundThreat != null) {
+            if (!equipAndRaiseShield(client, self)) {
+                releaseMaceShield(client, cfg);
+            }
+        } else {
+            releaseMaceShield(client, cfg);
+        }
+    }
+
+    private static boolean isUnableToDodge(ClientPlayerEntity self) {
+        if (self.isGliding()) {
+            return false;
+        }
+
+        Vec3d vel = self.getVelocity();
+        double horizSpeed = Math.hypot(vel.x, vel.z);
+
+        boolean inMidAir = !self.isOnGround();
+        boolean tooSlowToDodge = horizSpeed < 0.14;
+
+        return inMidAir || tooSlowToDodge;
+    }
+
+    private static boolean isShieldReady(ClientPlayerEntity player, ItemStack stack) {
+        return !stack.isEmpty()
+                && stack.isOf(Items.SHIELD)
+                && !player.getItemCooldownManager().isCoolingDown(stack);
+    }
+
+    private static boolean equipAndRaiseShield(MinecraftClient client, ClientPlayerEntity player) {
+        if (isShieldReady(player, player.getOffHandStack())) {
+            client.options.useKey.setPressed(true);
+            isAutoBlockingMace = true;
+            return true;
+        }
+
+        if (isShieldReady(player, player.getMainHandStack())) {
+            client.options.useKey.setPressed(true);
+            isAutoBlockingMace = true;
+            return true;
+        }
+
+        for (int slot = 0; slot < 9; slot++) {
+            ItemStack stack = player.getInventory().getStack(slot);
+            if (isShieldReady(player, stack)) {
+                if (!isAutoBlockingMace) {
+                    previousHotbarSlot = player.getInventory().getSelectedSlot();
+                }
+                player.getInventory().setSelectedSlot(slot);
+                client.options.useKey.setPressed(true);
+                isAutoBlockingMace = true;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void releaseMaceShield(MinecraftClient client, AimConfig cfg) {
+        if (!isAutoBlockingMace) return;
+
+        if (client != null && client.options != null) {
+            client.options.useKey.setPressed(false);
+        }
+
+        if (cfg.maceSwapBack && previousHotbarSlot >= 0 && previousHotbarSlot < 9 && client != null && client.player != null) {
+            client.player.getInventory().setSelectedSlot(previousHotbarSlot);
+        }
+
+        previousHotbarSlot = -1;
+        isAutoBlockingMace = false;
+    }
+
+    private static void aimAtMaceThreat(ClientPlayerEntity player, PlayerEntity target, double deltaSeconds, float tickDelta) {
+        Vec3d playerLerpedPos = player.getLerpedPos(tickDelta);
+        Vec3d eyePos = new Vec3d(
+                playerLerpedPos.x,
+                playerLerpedPos.y + player.getStandingEyeHeight(),
+                playerLerpedPos.z
+        );
+
+        Vec3d targetLerpedPos = target.getLerpedPos(tickDelta);
+        Vec3d aimPoint = new Vec3d(
+                targetLerpedPos.x,
+                targetLerpedPos.y + (target.getHeight() * 0.45),
+                targetLerpedPos.z
+        );
+
+        double diffX = aimPoint.x - eyePos.x;
+        double diffY = aimPoint.y - eyePos.y;
+        double diffZ = aimPoint.z - eyePos.z;
+        double distXZ = Math.sqrt(diffX * diffX + diffZ * diffZ);
+
+        float targetYaw = (float) (MathHelper.atan2(diffZ, diffX) * (180.0 / Math.PI)) - 90.0F;
+        float targetPitch = (float) (-(MathHelper.atan2(diffY, distXZ) * (180.0 / Math.PI)));
+
+        float currentYaw = player.getYaw();
+        float currentPitch = player.getPitch();
+
+        float deltaYaw = MathHelper.wrapDegrees(targetYaw - currentYaw);
+        float deltaPitch = MathHelper.clamp(targetPitch, -90.0F, 90.0F) - currentPitch;
+
+        float blockTurnSpeed = Math.max(1440.0f, AimConfig.INSTANCE.speed);
+        float maxStep = (float) (blockTurnSpeed * deltaSeconds);
+        float totalAngleDiff = (float) Math.hypot(deltaYaw, deltaPitch);
+
+        if (totalAngleDiff > 0.001f) {
+            float scale = Math.min(1.0f, maxStep / totalAngleDiff);
+            float nextYaw = currentYaw + deltaYaw * scale;
+            float nextPitch = MathHelper.clamp(currentPitch + deltaPitch * scale, -90.0F, 90.0F);
+            player.setYaw(nextYaw);
+            player.setPitch(nextPitch);
+            lastSetYaw = nextYaw;
+            lastSetPitch = nextPitch;
+        }
     }
 
     private static void resetLastAngles() {
