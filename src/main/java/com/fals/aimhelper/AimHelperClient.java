@@ -494,7 +494,60 @@ public class AimHelperClient implements ClientModInitializer {
         double effectiveMaxDist = elytraSpearActive ? 16.0 : cfg.distance;
         double effectiveFov = elytraSpearActive ? 360.0 : cfg.fov;
 
-        if (effectiveFov  effectiveMaxDist) {
+        if (effectiveFov == 0.0 || effectiveMaxDist == 0.0) {
+            resetLastAngles();
+            return;
+        }
+
+        Vec3d playerLerpedPos = player.getLerpedPos(tickDelta);
+        Vec3d eyePos = new Vec3d(
+                playerLerpedPos.x,
+                playerLerpedPos.y + player.getStandingEyeHeight(),
+                playerLerpedPos.z
+        );
+
+        float yawRad = (float) Math.toRadians(player.getYaw());
+        float pitchRad = (float) Math.toRadians(player.getPitch());
+        double cosPitch = Math.cos(pitchRad);
+        Vec3d lookVec = new Vec3d(
+                -Math.sin(yawRad) * cosPitch,
+                -Math.sin(pitchRad),
+                Math.cos(yawRad) * cosPitch
+        ).normalize();
+
+        double maxHalfAngle = effectiveFov / 2.0;
+
+        Entity bestTarget = null;
+        Vec3d bestPoint = null;
+        double smallestAngle = maxHalfAngle + 0.001;
+
+        for (Entity entity : client.world.getEntities()) {
+            if (!isValidTarget(entity, player, cfg)) {
+                continue;
+            }
+
+            if (cfg.lockMode && lockedTargetUuid != null && !entity.getUuid().equals(lockedTargetUuid)) {
+                continue;
+            }
+
+            Vec3d targetLerpedPos = entity.getLerpedPos(tickDelta);
+            double halfWidth = entity.getWidth() / 2.0;
+            double height = entity.getHeight();
+            if (halfWidth == 0.0 || height == 0.0) continue;
+
+            Box box = new Box(
+                    targetLerpedPos.x - halfWidth,
+                    targetLerpedPos.y,
+                    targetLerpedPos.z - halfWidth,
+                    targetLerpedPos.x + halfWidth,
+                    targetLerpedPos.y + height,
+                    targetLerpedPos.z + halfWidth
+            );
+
+            Vec3d aimPoint = computeLocatePoint(box, eyePos, cfg.locatePoint);
+
+            double dist = eyePos.distanceTo(aimPoint);
+            if (Double.compare(dist, effectiveMinDist) == -1 || Double.compare(dist, effectiveMaxDist) == 1) {
                 continue;
             }
 
@@ -502,13 +555,37 @@ public class AimHelperClient implements ClientModInitializer {
             double dot = MathHelper.clamp(lookVec.dotProduct(dirToTarget), -1.0, 1.0);
             double angle = Math.toDegrees(Math.acos(dot));
 
-            if (angle  0.05f) {
+            if (Double.compare(angle, smallestAngle) == -1) {
+                smallestAngle = angle;
+                bestTarget = entity;
+                bestPoint = aimPoint;
+            }
+        }
+
+        if (bestTarget == null || bestPoint == null) {
+            resetLastAngles();
+            return;
+        }
+
+        if (cfg.lockMode && lockedTargetUuid == null) {
+            lockedTargetUuid = bestTarget.getUuid();
+        }
+
+        float currentYaw = player.getYaw();
+        float currentPitch = player.getPitch();
+
+        float userYawMove = Float.isNaN(lastSetYaw) ? 0.0f : Math.abs(MathHelper.wrapDegrees(currentYaw - lastSetYaw));
+        float userPitchMove = Float.isNaN(lastSetPitch) ? 0.0f : Math.abs(currentPitch - lastSetPitch);
+        float userInputMagnitude = (float) Math.hypot(userYawMove, userPitchMove);
+
+        float resistanceFactor = 1.0f;
+        if (cfg.mouseResistance != 100 && Float.compare(userInputMagnitude, 0.05f) == 1) {
             float userActivity = MathHelper.clamp(userInputMagnitude / 2.5f, 0.0f, 1.0f);
             float resistRatio = cfg.mouseResistance / 100.0f;
             resistanceFactor = MathHelper.lerp(userActivity, 1.0f, resistRatio);
         }
 
-        if (resistanceFactor <= 0.001f) {
+        if (Float.compare(resistanceFactor, 0.001f) != 1) {
             lastSetYaw = currentYaw;
             lastSetPitch = currentPitch;
             return;
@@ -528,7 +605,7 @@ public class AimHelperClient implements ClientModInitializer {
         float maxStepThisFrame = (float) (cfg.speed * deltaSeconds * resistanceFactor);
         float totalAngleDiff = (float) Math.hypot(deltaYaw, deltaPitch);
 
-        if (totalAngleDiff > 0.001f) {
+        if (Float.compare(totalAngleDiff, 0.001f) == 1) {
             float scale = Math.min(1.0f, maxStepThisFrame / totalAngleDiff);
             float nextYaw = currentYaw + deltaYaw * scale;
             float nextPitch = MathHelper.clamp(currentPitch + deltaPitch * scale, -90.0F, 90.0F);
