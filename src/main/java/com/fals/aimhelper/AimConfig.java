@@ -14,36 +14,50 @@ public class AimConfig {
 
     public static AimConfig INSTANCE = new AimConfig();
 
-    // === TAB 1: AIM ASSIST ===
+    // Aim Assist - General
     public boolean enabled = true;
     public ActivationMode activationMode = ActivationMode.TOGGLE;
+    public int timerSeconds = 30;             // 1 - 86400 seconds
+    public boolean lockMode = false;          // Lock onto single target until unlocked
+    public LocatePoint locatePoint = LocatePoint.NEAREST_POINT;
+
     public int fov = 90;                      // 0 - 360°
     public int speed = 480;                   // 20 - 3600°/s
-    public int refreshRate = 120;             // 20 - 3600 Hz
-    public double minDistance = 0.0;          // 0.0 (OFF) - 1.0 blocks
+    public double minDistance = 0.0;          // 0.0 - 1.0 blocks
     public double distance = 4.5;             // 0.0 - 36.0 blocks
     public int mouseResistance = 30;          // 0 - 100%
+
+    // Aim Assist - Modes
     public PrimaryMode mode = PrimaryMode.ALL;
     public SecondaryMode modeSecondary = SecondaryMode.ALWAYS;
     public boolean stopWhenUse = true;
-    public boolean elytraSpear = true;
+    public boolean elytraSpear = false;
 
-    // Sorts (True = Will NOT aim / Ignore, False = Will aim)
+    // Aim Assist - Sorts (True = Ignore / Will NOT aim, False = Will aim)
     public boolean ignoreCreativeSpectator = true;
     public boolean ignoreSleeping = true;
     public boolean ignoreNonAI = true;
     public boolean ignoreMobs = false;
     public boolean ignoreHostiles = false;
+    public boolean ignoreMannequin = false;
 
-    // === TAB 2: MACE SHIELD ===
+    // Mace Shield Tab
     public boolean autoMaceBlock = false;
-    public double maceDetectRange = 7.5;      // 3.0 - 16.0 blocks
-    public int maceImpactTicks = 8;           // 4 - 20 ticks before impact
-    public boolean maceSwapBack = true;       // Restore previous hotbar slot after blocking
+    public double maceDetectRange = 7.5;
+    public int maceRaiseTicks = 8;
+    public boolean maceSwapBack = true;
 
     public enum ActivationMode {
         TOGGLE,
-        HOLD
+        HOLD,
+        TIMER
+    }
+
+    public enum LocatePoint {
+        NEAREST_POINT,
+        MIDDLE,
+        HEAD,
+        LEGS
     }
 
     public enum PrimaryMode {
@@ -61,11 +75,12 @@ public class AimConfig {
             try (FileReader reader = new FileReader(CONFIG_FILE)) {
                 AimConfig loaded = GSON.fromJson(reader, AimConfig.class);
                 if (loaded != null) {
+                    if (loaded.activationMode == null) loaded.activationMode = ActivationMode.TOGGLE;
+                    if (loaded.locatePoint == null) loaded.locatePoint = LocatePoint.NEAREST_POINT;
                     if (loaded.mode == null) loaded.mode = PrimaryMode.ALL;
                     if (loaded.modeSecondary == null) loaded.modeSecondary = SecondaryMode.ALWAYS;
-                    if (loaded.activationMode == null) loaded.activationMode = ActivationMode.TOGGLE;
-                    if (loaded.maceDetectRange < 3.0) loaded.maceDetectRange = 7.5;
-                    if (loaded.maceImpactTicks < 4) loaded.maceImpactTicks = 8;
+                    if (loaded.timerSeconds < 1) loaded.timerSeconds = 30;
+                    if (loaded.timerSeconds > 86400) loaded.timerSeconds = 86400;
                     INSTANCE = loaded;
                 }
             } catch (Exception e) {
