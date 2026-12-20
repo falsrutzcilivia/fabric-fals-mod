@@ -46,6 +46,7 @@ public class AimHelperClient implements ClientModInitializer {
 
     private static volatile float lastSetYaw = Float.NaN;
     private static volatile float lastSetPitch = Float.NaN;
+    private static volatile long stillSinceMillis = 0L;
 
     private static final Map<UUID, Double> playerPeakY = new HashMap<>();
     private static volatile boolean blockingMace = false;
@@ -234,12 +235,24 @@ public class AimHelperClient implements ClientModInitializer {
                 return;
             }
 
-            // Scan world entities once per tick on main thread (prevents high-Hz CPU/ping spikes)
+            boolean isPlayerMoving = client.options.forwardKey.isPressed()
+                    || client.options.backKey.isPressed()
+                    || client.options.leftKey.isPressed()
+                    || client.options.rightKey.isPressed()
+                    || client.options.jumpKey.isPressed()
+                    || Double.compare(Math.hypot(client.player.getVelocity().x, client.player.getVelocity().z), 0.005) == 1
+                    || Double.compare(Math.abs(client.player.getVelocity().y + 0.0784), 0.01) == 1;
+
+            if (isPlayerMoving) {
+                stillSinceMillis = 0L;
+            } else if (stillSinceMillis == 0L) {
+                stillSinceMillis = System.currentTimeMillis();
+            }
+
             cachedBestTarget = findBestTarget(client, cfg);
             shouldAimNow = (cachedBestTarget != null);
         });
 
-        // Dedicated high-Hz rotation thread using LockSupport.parkNanos (20 - 3600 Hz, low CPU)
         Thread aimThread = new Thread(() -> {
             long lastNanos = System.nanoTime();
             while (true) {
@@ -388,7 +401,15 @@ public class AimHelperClient implements ClientModInitializer {
     }
     private boolean shouldAim(MinecraftClient client, AimConfig cfg) {
         ClientPlayerEntity player = client.player;
-        if (isHoldingElytraSpear(player, cfg)) return true;
+
+        if (cfg.stopWhenUse) {
+            if (player.isUsingItem() && !isAllowedUseItem(player.getActiveItem())) {
+                return false;
+            }
+            if (player.isGliding() && !isElytraOverrideActive(player, cfg)) {
+                return false;
+            }
+        }
 
         if (cfg.mode == AimConfig.PrimaryMode.AD) {
             if (!client.options.leftKey.isPressed() && !client.options.rightKey.isPressed()) return false;
@@ -406,16 +427,24 @@ public class AimHelperClient implements ClientModInitializer {
             if (!pressingMoveKey && !hasVelocity) return false;
         }
 
-        if (cfg.stopWhenUse) {
-            if (player.isGliding()) return false;
-            if (player.isUsingItem() && !isAllowedUseItem(player.getActiveItem())) return false;
-        }
         return true;
     }
 
-    private boolean isHoldingElytraSpear(ClientPlayerEntity player, AimConfig cfg) {
-        if (!cfg.elytraSpear || !player.isGliding()) return false;
-        return isSpearOrTrident(player.getMainHandStack()) || isSpearOrTrident(player.getOffHandStack());
+    private boolean isElytraOverrideActive(ClientPlayerEntity player, AimConfig cfg) {
+        if (!player.isGliding()) return false;
+        if (cfg.elytraAssist) return true;
+        if (!cfg.elytraEnabled) return false;
+
+        ItemStack main = player.getMainHandStack();
+        ItemStack off = player.getOffHandStack();
+        boolean hasSpear = cfg.elytraSpear && (isSpearOrTrident(main) || isSpearOrTrident(off));
+        boolean hasMace = cfg.elytraMace && (main.isOf(Items.MACE) || off.isOf(Items.MACE));
+        return hasSpear || hasMace;
+    }
+
+    private double getEffectiveElytraRange(ClientPlayerEntity player, AimConfig cfg) {
+        if (!isElytraOverrideActive(player, cfg)) return -1.0;
+        return cfg.elytraAssist ? cfg.elytraAssistRange : cfg.elytraRange;
     }
 
     private boolean isSpearOrTrident(ItemStack stack) {
@@ -447,12 +476,24 @@ public class AimHelperClient implements ClientModInitializer {
     }
 
     private static Vec3d computeLocatePoint(Box box, Vec3d eyePos, AimConfig.LocatePoint locate) {
-        double clampedX = MathHelper.clamp(eyePos.x, box.minX, box.maxX);
-        double clampedY = MathHelper.clamp(eyePos.y, box.minY, box.maxY);
-        double clampedZ = MathHelper.clamp(eyePos.z, box.minZ, box.maxZ);
+        Vec3d center = box.getCenter();
+        double insetX = (box.maxX - box.minX) * 0.25;
+        double insetZ = (box.maxZ - box.minZ) * 0.25;
+        double minMidY = MathHelper.lerp(0.35, box.minY, box.maxY);
+        double maxMidY = MathHelper.lerp(0.65, box.minY, box.maxY);
+
+        double clampedX = MathHelper.clamp(eyePos.x, box.minX + insetX, box.maxX - insetX);
+        double clampedY = MathHelper.clamp(eyePos.y, minMidY, maxMidY);
+        double clampedZ = MathHelper.clamp(eyePos.z, box.minZ + insetZ, box.maxZ - insetZ);
+
+        boolean idleEyeAura = (stillSinceMillis != 0L)
+                && (Long.compare(System.currentTimeMillis() - stillSinceMillis, 4000L) != -1);
+
         return switch (locate) {
-            case NEAREST_POINT -> new Vec3d(clampedX, clampedY, clampedZ);
-            case MIDDLE -> box.getCenter();
+            case NEAREST_POINT -> idleEyeAura
+                    ? new Vec3d(center.x, MathHelper.lerp(0.88, box.minY, box.maxY), center.z)
+                    : new Vec3d(clampedX, clampedY, clampedZ);
+            case MIDDLE -> center;
             case HEAD -> new Vec3d(clampedX, MathHelper.lerp(0.75, box.minY, box.maxY), clampedZ);
             case LEGS -> new Vec3d(clampedX, MathHelper.lerp(0.25, box.minY, box.maxY), clampedZ);
         };
@@ -460,10 +501,12 @@ public class AimHelperClient implements ClientModInitializer {
 
     private Entity findBestTarget(MinecraftClient client, AimConfig cfg) {
         ClientPlayerEntity player = client.player;
-        boolean elytraSpearActive = isHoldingElytraSpear(player, cfg);
-        double minDist = elytraSpearActive ? 0.0 : cfg.minDistance;
-        double maxDist = elytraSpearActive ? 16.0 : cfg.distance;
-        double fov = elytraSpearActive ? 360.0 : cfg.fov;
+        double elytraOverrideRange = getEffectiveElytraRange(player, cfg);
+        boolean elytraActive = Double.compare(elytraOverrideRange, 0.0) != -1;
+
+        double minDist = elytraActive ? 0.0 : cfg.minDistance;
+        double maxDist = elytraActive ? elytraOverrideRange : cfg.distance;
+        double fov = elytraActive ? 360.0 : cfg.fov;
         if (fov == 0.0 || maxDist == 0.0) return null;
 
         Vec3d eyePos = player.getEyePos();
