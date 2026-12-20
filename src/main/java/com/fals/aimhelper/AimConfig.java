@@ -18,11 +18,12 @@ public class AimConfig {
     public boolean enabled = true;
     public ActivationMode activationMode = ActivationMode.TOGGLE;
     public int timerSeconds = 30;             // 1 - 86400 seconds
-    public boolean lockMode = false;          // Lock onto single target until unlocked
+    public boolean lockMode = false;
     public LocatePoint locatePoint = LocatePoint.NEAREST_POINT;
 
     public int fov = 90;                      // 0 - 360°
     public int speed = 480;                   // 20 - 3600°/s
+    public int refreshRate = 240;             // 20 - 3600 Hz
     public double minDistance = 0.0;          // 0.0 - 1.0 blocks
     public double distance = 4.5;             // 0.0 - 36.0 blocks
     public int mouseResistance = 30;          // 0 - 100%
@@ -81,6 +82,8 @@ public class AimConfig {
                     if (loaded.modeSecondary == null) loaded.modeSecondary = SecondaryMode.ALWAYS;
                     if (loaded.timerSeconds < 1) loaded.timerSeconds = 30;
                     if (loaded.timerSeconds > 86400) loaded.timerSeconds = 86400;
+                    if (loaded.refreshRate < 20) loaded.refreshRate = 20;
+                    if (loaded.refreshRate > 3600) loaded.refreshRate = 3600;
                     INSTANCE = loaded;
                 }
             } catch (Exception e) {
