@@ -32,7 +32,15 @@ public class AimConfig {
     public PrimaryMode mode = PrimaryMode.ALL;
     public SecondaryMode modeSecondary = SecondaryMode.ALWAYS;
     public boolean stopWhenUse = true;
-    public boolean elytraSpear = false;
+
+    // Elytra & ElytraAssist
+    public boolean elytraEnabled = false;
+    public boolean elytraSpear = true;
+    public boolean elytraMace = true;
+    public double elytraRange = 16.0;         // 0.0 - 36.0 blocks
+
+    public boolean elytraAssist = false;
+    public double elytraAssistRange = 16.0;   // 0.0 - 36.0 blocks
 
     // Aim Assist - Sorts (True = Ignore / Will NOT aim, False = Will aim)
     public boolean ignoreCreativeSpectator = true;
