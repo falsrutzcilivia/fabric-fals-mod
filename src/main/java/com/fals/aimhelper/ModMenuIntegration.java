@@ -113,6 +113,20 @@ public class ModMenuIntegration {
                         }
                     });
                     y += step;
+                    
+                    this.addDrawableChild(new SliderWidget(centerX, y, 200, 19,
+                            Text.literal("Refresh Rate: " + cfg.refreshRate + " Hz"), (cfg.refreshRate - 20) / 3580.0) {
+                        @Override
+                        protected void updateMessage() {
+                            setMessage(Text.literal("Refresh Rate: " + cfg.refreshRate + " Hz"));
+                        }
+
+                        @Override
+                        protected void applyValue() {
+                            cfg.refreshRate = 20 + (int) Math.round(this.value * 3580.0);
+                        }
+                    });
+                    y += step;
 
                     String minDistText = cfg.minDistance <= 0.001
                             ? "Min Distance: OFF"
